@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Contrat d'interface NoCode / Tech Lead · Bières des Régions Auvergne-Rhône-Alpes
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Brouillon. Version co-signée attendue au jalon J3.
     Flux : référentiel contractuel (NoCode → Tech Lead), stocks et consommation,
@@ -11,17 +11,22 @@ servers:
     description: Mock (Prism)
   - url: https://plghltdifavegrxdeons.supabase.co/functions/v1
     description: API réelle NoCode (référentiel)
-  - url: https://A-DEFINIR.cloudfunctions.net/api/v1
-    description: API réelle Tech Lead (stocks, livraisons)
+  - url: https://europe-north2-A-DEFINIR.cloudfunctions.net/api/v1
+    description: API réelle Tech Lead (stocks, consommations, livraisons), Firebase à Stockholm
 security:
   - apiKey: []
 tags:
   - name: Référentiel contractuel
     description: Produit par NoCode (Supabase), consommé par Tech Lead
   - name: Stocks et consommation
-    description: Produit par Tech Lead (Firebase), consommé par NoCode
+    description: |
+      Produit par Tech Lead (Firebase), consommé par NoCode, en lecture seule.
+      Par brasserie et consolidé pour le réseau (note de cadrage, angle B).
+      Ni donnée personnelle, ni recette, ni prix d'achat propre à une brasserie.
   - name: Livraisons
-    description: Produit par Tech Lead (Firebase), consommé par NoCode
+    description: |
+      Produit par Tech Lead (Firebase), consommé par NoCode, en lecture seule.
+      Retards et conformité des livraisons par fournisseur, calculés sur les réceptions.
 paths:
   /suppliers:
     get:
@@ -72,11 +77,91 @@ paths:
     get:
       operationId: listStocks
       tags: [Stocks et consommation]
-      summary: Niveaux de stock par article, par brasserie et consolidés réseau
+      summary: Niveaux de stock par article, par brasserie ou consolidés pour le réseau
+      description: |
+        Stock calculé en temps réel à partir des mouvements.
+        scope=network (défaut) : une ligne par article pour tout le réseau, breweryId vaut null.
+        scope=brewery : une ligne par brasserie et par article.
+      parameters:
+        - $ref: '#/components/parameters/scope'
+        - $ref: '#/components/parameters/breweryId'
+        - $ref: '#/components/parameters/articleId'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/StockLevel' } }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /consumptions:
+    get:
+      operationId: listConsumptions
+      tags: [Stocks et consommation]
+      summary: Consommation par article et par période, par brasserie ou consolidée pour le réseau
+      description: |
+        Somme des sorties de stock (brassage et pertes), recalculée chaque nuit.
+        Période maximale : 12 mois.
       parameters:
         - in: query
-          name: breweryId
-          description: Absent = consolidé à l'échelle du réseau
+          name: from
+          required: true
+          description: Premier jour inclus
+          schema: { type: string, format: date, example: "2026-09-01" }
+        - in: query
+          name: to
+          required: true
+          description: Dernier jour inclus, au plus 12 mois après from
+          schema: { type: string, format: date, example: "2026-11-30" }
+        - in: query
+          name: granularity
+          schema: { type: string, enum: [day, week, month], default: month }
+        - $ref: '#/components/parameters/scope'
+        - $ref: '#/components/parameters/breweryId'
+        - $ref: '#/components/parameters/articleId'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Consumption' } }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /deliveries/reliability:
+    get:
+      operationId: deliveryReliability
+      tags: [Livraisons]
+      summary: Retards et conformité des livraisons par fournisseur
+      description: |
+        Calculé sur les livraisons reçues pendant la période (défaut : les 90 derniers jours).
+        Une livraison est en retard si elle arrive après la date prévue sur la commande.
+        Elle est conforme si les quantités reçues correspondent à la commande et que chaque lot est identifié.
+      parameters:
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: to
+          schema: { type: string, format: date }
+        - in: query
+          name: supplierId
+          description: Identifiant de /suppliers. Absent = tous les fournisseurs
           schema: { type: string }
         - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/limit'
@@ -87,63 +172,13 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data: { type: array, items: { $ref: '#/components/schemas/StockLevel' } }
-                  pagination: { $ref: '#/components/schemas/Pagination' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-  /consumptions:
-    get:
-      operationId: listConsumptions
-      tags: [Stocks et consommation]
-      summary: Consommation par article et par période
-      parameters:
-        - in: query
-          name: from
-          required: true
-          schema: { type: string, format: date }
-        - in: query
-          name: to
-          required: true
-          schema: { type: string, format: date }
-        - in: query
-          name: granularity
-          schema: { type: string, enum: [day, week, month], default: month }
-        - in: query
-          name: breweryId
-          schema: { type: string }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data: { type: array, items: { $ref: '#/components/schemas/Consumption' } }
-        '400': { $ref: '#/components/responses/InvalidRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-  /deliveries/reliability:
-    get:
-      operationId: deliveryReliability
-      tags: [Livraisons]
-      summary: Retards et conformité des livraisons par fournisseur
-      parameters:
-        - in: query
-          name: from
-          schema: { type: string, format: date }
-        - in: query
-          name: to
-          schema: { type: string, format: date }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
+                required: [data, pagination]
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/SupplierReliability' } }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 webhooks:
   newTariff:
     post:
@@ -163,6 +198,21 @@ components:
       name: X-API-Key
       description: Une clé par équipe, stockée hors du code et des configurations partagées.
   parameters:
+    scope:
+      in: query
+      name: scope
+      description: network = consolidé pour le réseau, brewery = détail par brasserie
+      schema: { type: string, enum: [network, brewery], default: network }
+    breweryId:
+      in: query
+      name: breweryId
+      description: Identifiant de /breweries (référentiel NoCode). Limite le résultat à une brasserie et implique scope=brewery
+      schema: { type: string }
+    articleId:
+      in: query
+      name: articleId
+      description: Identifiant d'article du référentiel NoCode
+      schema: { type: string }
     page:
       in: query
       name: page
@@ -182,6 +232,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Brasserie, article ou fournisseur inconnu
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
     Error:
       type: object
@@ -193,9 +248,9 @@ components:
     Pagination:
       type: object
       properties:
-        page: { type: integer }
-        limit: { type: integer }
-        total: { type: integer }
+        page: { type: integer, example: 1 }
+        limit: { type: integer, example: 50 }
+        total: { type: integer, example: 1 }
     Supplier:
       type: object
       required: [id, name]
@@ -228,26 +283,38 @@ components:
         contractId: { type: string }
     StockLevel:
       type: object
+      required: [breweryId, articleId, quantity, unit, updatedAt]
       properties:
-        breweryId: { type: [string, "null"] }
-        articleId: { type: string }
-        quantity: { type: number }
-        unit: { type: string }
-        minimumThreshold: { type: number }
-        updatedAt: { type: string, format: date-time }
+        breweryId: { type: [string, "null"], description: "null si scope=network", example: brw-saint-clair }
+        articleId: { type: string, example: art-malt-pilsen }
+        quantity: { type: number, example: 420 }
+        unit: { type: string, description: Unité de base de l'article, example: kg }
+        quantityAtCoop: { type: number, description: "Part de quantity stockée à la coopérative", example: 120 }
+        minimumThreshold: { type: [number, "null"], description: "Seuil critique de la brasserie, null si scope=network", example: 100 }
+        reorderPoint: { type: [number, "null"], description: "Point de commande de la brasserie, null si scope=network", example: 200 }
+        belowThreshold: { type: [boolean, "null"], description: "Vrai si quantity < minimumThreshold, null si scope=network" }
+        breweriesBelowThreshold: { type: [integer, "null"], description: "Nombre de brasseries sous leur seuil, seulement si scope=network", example: 3 }
+        updatedAt: { type: string, format: date-time, example: "2026-12-05T18:30:00Z" }
     Consumption:
       type: object
+      required: [breweryId, articleId, period, quantity, unit]
       properties:
-        breweryId: { type: [string, "null"] }
-        articleId: { type: string }
-        period: { type: string, example: "2026-09" }
-        quantity: { type: number }
-        unit: { type: string }
+        breweryId: { type: [string, "null"], description: "null si scope=network", example: brw-saint-clair }
+        articleId: { type: string, example: art-malt-pilsen }
+        period: { type: string, description: "Jour (2026-09-14), semaine ISO (2026-W38) ou mois (2026-09) selon granularity", example: "2026-09" }
+        quantity: { type: number, description: Brassage et pertes, example: 1250 }
+        brewQuantity: { type: number, example: 1200 }
+        lossQuantity: { type: number, example: 50 }
+        unit: { type: string, example: kg }
     SupplierReliability:
       type: object
+      required: [supplierId, deliveryCount, delayRate, conformityRate, from, to]
       properties:
-        supplierId: { type: string }
-        deliveryCount: { type: integer }
-        delayRate: { type: number, example: 0.12 }
-        averageDelayDays: { type: number }
-        conformityRate: { type: number, example: 0.95 }
+        supplierId: { type: string, example: sup-malterie-rhone }
+        from: { type: string, format: date, example: "2026-09-01" }
+        to: { type: string, format: date, example: "2026-11-30" }
+        deliveryCount: { type: integer, example: 34 }
+        delayRate: { type: number, minimum: 0, maximum: 1, description: Part des livraisons en retard, example: 0.12 }
+        averageDelayDays: { type: number, description: Retard moyen des livraisons en retard, example: 1.5 }
+        conformityRate: { type: number, minimum: 0, maximum: 1, description: Part des livraisons conformes, example: 0.95 }
+        partialDeliveryRate: { type: number, minimum: 0, maximum: 1, description: Part des livraisons incomplètes, example: 0.06 }
