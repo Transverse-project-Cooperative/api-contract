@@ -1,0 +1,236 @@
+openapi: 3.1.0
+info:
+  title: API du simulateur de centrales d'achat · Bières des Régions Auvergne-Rhône-Alpes
+  version: 0.6.0
+  description: |
+    Brouillon, versionné avec openapi.yaml (même numéro de version). Voir DC-0004.
+
+    Le simulateur est un service distinct développé par Tech Lead (Cloud Run). Il joue
+    toutes les centrales d'achat du référentiel : chaque centrale a son adresse
+    /suppliers/{supplierId}/...
+
+    Qui l'appelle :
+    - NoCode (n8n) transmet chaque commande reçue sur POST /orders de l'API NoCode,
+      avec le même corps, sans le modifier, à POST /suppliers/{supplierId}/orders.
+    - Le simulateur renvoie ses événements de transport à l'API Tech Lead (webhook
+      transportEvent). Tech Lead prévient ensuite NoCode avec deliveryUpdated.
+
+    Ce que simule le service (réglé côté Tech Lead, hors contrat) : latence avant
+    confirmation, ruptures, livraisons partielles, retards et indisponibilité passagère
+    (réponse 503 avec Retry-After).
+
+    Règles communes avec openapi.yaml : clé X-API-Key, erreurs au format Error,
+    pagination page/limit, idempotence sur l'identifiant de commande, secrets
+    jamais dans ce contrat ni dans un dépôt.
+servers:
+  - url: http://127.0.0.1:4011
+    description: Mock (Prism), en parallèle du mock principal sur 4010
+  - url: https://simulateur-A-DEFINIR.europe-north2.run.app/v1
+    description: Simulateur réel Tech Lead (Cloud Run, Stockholm)
+security:
+  - apiKey: []
+tags:
+  - name: Centrales simulées
+    description: Produit par Tech Lead (Cloud Run), appelé par NoCode (n8n)
+paths:
+  /suppliers/{supplierId}/catalog:
+    get:
+      operationId: getSupplierCatalog
+      tags: [Centrales simulées]
+      summary: Catalogue et prix de la centrale, issus du référentiel négocié
+      description: |
+        Le simulateur ne fabrique pas ses prix : il reprend les tarifs en vigueur du
+        référentiel NoCode pour cette centrale (copie de nuit Tech Lead).
+      parameters:
+        - $ref: '#/components/parameters/supplierId'
+        - $ref: 'openapi.yaml#/components/parameters/page'
+        - $ref: 'openapi.yaml#/components/parameters/limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data: { type: array, items: { $ref: 'openapi.yaml#/components/schemas/Tariff' } }
+                  pagination: { $ref: 'openapi.yaml#/components/schemas/Pagination' }
+        '401': { $ref: 'openapi.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: 'openapi.yaml#/components/responses/NotFound' }
+  /suppliers/{supplierId}/orders:
+    post:
+      operationId: sendOrderToSupplier
+      tags: [Centrales simulées]
+      summary: Transmettre une commande à la centrale (appelé par n8n)
+      description: |
+        Corps identique à POST /orders de l'API NoCode : n8n le transmet tel quel.
+        La centrale accuse réception tout de suite (202), puis confirme plus tard par
+        le webhook transportEvent.
+        Idempotent sur id : la même commande renvoyée répond 200 avec le même accusé,
+        sans créer de doublon ; le même id avec un contenu différent répond 409.
+        400 si le supplierId du corps n'est pas celui de l'adresse.
+        503 si la centrale est indisponible (simulé) : n8n réessaie après Retry-After.
+      parameters:
+        - $ref: '#/components/parameters/supplierId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: 'openapi.yaml#/components/schemas/OrderRequest' }
+      responses:
+        '202':
+          description: Accusé de réception
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acknowledgement' }
+        '200':
+          description: Commande déjà reçue (même id, même contenu), même accusé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acknowledgement' }
+        '400': { $ref: 'openapi.yaml#/components/responses/InvalidRequest' }
+        '401': { $ref: 'openapi.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: 'openapi.yaml#/components/responses/NotFound' }
+        '409': { $ref: 'openapi.yaml#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /suppliers/{supplierId}/orders/{orderId}:
+    get:
+      operationId: getSupplierOrder
+      tags: [Centrales simulées]
+      summary: État de la commande chez la centrale
+      parameters:
+        - $ref: '#/components/parameters/supplierId'
+        - in: path
+          name: orderId
+          required: true
+          schema: { type: string, example: ord-2026-0142 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupplierOrder' }
+        '401': { $ref: 'openapi.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: 'openapi.yaml#/components/responses/NotFound' }
+webhooks:
+  transportEvent:
+    post:
+      operationId: receiveTransportEvent
+      summary: Émis par le simulateur à chaque étape de la commande (interne Tech Lead)
+      description: |
+        Reçu sur l'API Tech Lead : POST {API Tech Lead}/webhooks/transportEvent.
+        Documenté ici pour information : NoCode n'a rien à faire, Tech Lead le traduit
+        en deliveryUpdated quand la livraison est complète, partielle ou en retard.
+        Même signature que newTariff (X-Signature, X-Timestamp, HMAC-SHA256), avec un
+        secret propre à Tech Lead. Le simulateur réessaie 3 fois (1 min, 5 min, 30 min).
+      security: []
+      parameters:
+        - in: header
+          name: X-Signature
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Timestamp
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransportEvent' }
+      responses:
+        '204': { description: Reçu }
+        '400': { $ref: 'openapi.yaml#/components/responses/InvalidRequest' }
+        '401': { $ref: 'openapi.yaml#/components/responses/Unauthorized' }
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Clé du simulateur, créée par Tech Lead pour le n8n NoCode, échangée en privé.
+  parameters:
+    supplierId:
+      in: path
+      name: supplierId
+      required: true
+      description: Identifiant de /suppliers (référentiel NoCode)
+      schema: { type: string, example: sup-a-vos-malts }
+  responses:
+    Unavailable:
+      description: Centrale indisponible (simulé), réessayer plus tard
+      headers:
+        Retry-After:
+          description: Délai en secondes avant de réessayer
+          schema: { type: integer, example: 60 }
+      content:
+        application/json:
+          schema: { $ref: 'openapi.yaml#/components/schemas/Error' }
+          example: { code: SERVICE_UNAVAILABLE, message: "Centrale indisponible, réessayer dans 60 s" }
+  schemas:
+    Acknowledgement:
+      type: object
+      required: [orderId, supplierId, status, acknowledgedAt]
+      properties:
+        orderId: { type: string, example: ord-2026-0142 }
+        supplierId: { type: string, example: sup-a-vos-malts }
+        status: { type: string, enum: [acknowledged], example: acknowledged }
+        acknowledgedAt: { type: string, format: date-time, example: "2026-12-08T15:02:20Z" }
+        expectedDeliveryDate: { type: [string, "null"], format: date, description: "Estimation, confirmée par l'événement confirmed", example: "2027-01-12" }
+    SupplierOrder:
+      type: object
+      required: [orderId, supplierId, status, lines, updatedAt]
+      properties:
+        orderId: { type: string, example: ord-2026-0142 }
+        supplierId: { type: string, example: sup-a-vos-malts }
+        status:
+          type: string
+          enum: [acknowledged, confirmed, shipped, cancelled]
+          description: "La réception est constatée par la brasserie (scan), pas par la centrale"
+          example: shipped
+        expectedDeliveryDate: { type: [string, "null"], format: date, example: "2027-01-12" }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/SupplierOrderLine' }
+        updatedAt: { type: string, format: date-time, example: "2027-01-10T08:00:00Z" }
+    SupplierOrderLine:
+      type: object
+      required: [articleId, packagingId, orderedQuantity, confirmedQuantity]
+      properties:
+        articleId: { type: string, example: art-malt-pilsen }
+        packagingId: { type: string, example: pkg-sac-25kg }
+        orderedQuantity: { type: number, example: 80 }
+        confirmedQuantity: { type: number, description: "Inférieure si rupture", example: 72 }
+        shippedQuantity: { type: [number, "null"], example: 72 }
+    TransportEvent:
+      type: object
+      required: [eventId, orderId, supplierId, type, occurredAt]
+      properties:
+        eventId: { type: string, description: "Unique, sert à ignorer un événement reçu deux fois", example: evt-2027-0098 }
+        orderId: { type: string, example: ord-2026-0142 }
+        supplierId: { type: string, example: sup-a-vos-malts }
+        type:
+          type: string
+          enum: [confirmed, out_of_stock, shipped, delayed, cancelled]
+          description: |
+            confirmed = commande confirmée avec sa date de livraison ;
+            out_of_stock = rupture sur une ou plusieurs lignes (quantités confirmées réduites) ;
+            shipped = colis expédiés, avec leurs QR codes ;
+            delayed = nouvelle date de livraison ;
+            cancelled = commande annulée par la centrale.
+          example: shipped
+        expectedDeliveryDate: { type: [string, "null"], format: date, example: "2027-01-12" }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/SupplierOrderLine' }
+        parcels:
+          type: array
+          description: Seulement pour shipped
+          items:
+            type: object
+            required: [parcelId, qrCode]
+            properties:
+              parcelId: { type: string, example: pcl-0311-01 }
+              qrCode: { type: string, description: Contenu du QR code collé sur le colis, example: "BDR|ord-2026-0142|pcl-0311-01" }
+        occurredAt: { type: string, format: date-time, example: "2027-01-10T08:00:00Z" }
