@@ -1,11 +1,19 @@
 openapi: 3.1.0
 info:
   title: Contrat d'interface NoCode / Tech Lead · Bières des Régions Auvergne-Rhône-Alpes
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Brouillon. Version co-signée attendue au jalon J3.
     Flux : référentiel contractuel (NoCode → Tech Lead), stocks et consommation,
     livraisons (Tech Lead → NoCode), webhook de nouveau tarif (NoCode → Tech Lead).
+
+    Règles communes :
+    - Tech Lead lit l'API NoCode en lecture seule et n'écrit jamais dans Supabase.
+    - Tech Lead copie le référentiel chaque nuit (paramètre updatedSince) et reçoit
+      le webhook newTariff pour les changements immédiats.
+    - Hébergement dans l'UE, Firebase à Stockholm. Données personnelles limitées
+      au nom et à l'e-mail pro des comptes. Le référentiel exposé ici n'en contient aucune.
+    - Tous les endpoints : clé X-API-Key, pagination page/limit, erreurs au format Error.
 servers:
   - url: http://127.0.0.1:4010
     description: Mock (Prism)
@@ -28,12 +36,17 @@ tags:
       Produit par Tech Lead (Firebase), consommé par NoCode, en lecture seule.
       Retards et conformité des livraisons par fournisseur, calculés sur les réceptions.
 paths:
-  /suppliers:
+  /breweries:
     get:
-      operationId: listSuppliers
+      operationId: listBreweries
       tags: [Référentiel contractuel]
-      summary: Liste des fournisseurs retenus
+      summary: Brasseries adhérentes
+      description: |
+        Liste des brasseries adhérentes à la coopérative, lue chaque nuit par Tech Lead
+        pour créer les comptes. Une brasserie qui quitte la coopérative reste listée
+        avec active=false. Aucune donnée personnelle.
       parameters:
+        - $ref: '#/components/parameters/updatedSince'
         - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/limit'
       responses:
@@ -43,23 +56,80 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data, pagination]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Brewery' } }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /suppliers:
+    get:
+      operationId: listSuppliers
+      tags: [Référentiel contractuel]
+      summary: Fournisseurs retenus
+      parameters:
+        - $ref: '#/components/parameters/updatedSince'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/Supplier' } }
                   pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /articles:
+    get:
+      operationId: listArticles
+      tags: [Référentiel contractuel]
+      summary: Articles du référentiel
+      description: |
+        Chaque article a une unité de base (kg, L ou unité) et ses conditionnements.
+        Stocks et consommations Tech Lead sont exprimés dans l'unité de base.
+      parameters:
+        - $ref: '#/components/parameters/updatedSince'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Article' } }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /tariffs:
     get:
       operationId: listTariffs
       tags: [Référentiel contractuel]
-      summary: Tarifs négociés en vigueur (uniquement issus d'un contrat signé)
+      summary: Tarifs négociés (uniquement issus d'un contrat signé)
+      description: |
+        Sans updatedSince : les tarifs en vigueur à effectiveDate.
+        Avec updatedSince : tous les tarifs créés ou modifiés depuis cette date, y compris
+        ceux qui ont pris fin (endDate renseignée), pour la copie de nuit.
       parameters:
         - in: query
           name: supplierId
           schema: { type: string }
         - in: query
+          name: articleId
+          schema: { type: string }
+        - in: query
           name: effectiveDate
-          description: Date à laquelle le tarif doit être en vigueur (défaut aujourd'hui)
+          description: Date à laquelle le tarif doit être en vigueur (défaut aujourd'hui). Ignoré si updatedSince est fourni
           schema: { type: string, format: date }
+        - $ref: '#/components/parameters/updatedSince'
         - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/limit'
       responses:
@@ -69,9 +139,11 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data, pagination]
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/Tariff' } }
                   pagination: { $ref: '#/components/schemas/Pagination' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /stocks:
     get:
@@ -183,13 +255,35 @@ webhooks:
   newTariff:
     post:
       operationId: receiveNewTariff
-      summary: Émis par NoCode à chaque nouveau tarif en vigueur (émission optionnelle, Tech Lead relit aussi /tariffs périodiquement)
+      summary: Émis par NoCode (n8n) à chaque tarif créé ou modifié
+      description: |
+        Reçu sur l'API Tech Lead : POST {API Tech Lead}/webhooks/new-tariff.
+        Signature HMAC-SHA256 avec un secret partagé, stocké hors du code des deux côtés.
+        Message signé : la valeur de X-Timestamp, un point, puis le corps brut de la requête.
+        Tech Lead refuse (401) une signature fausse ou un horodatage de plus de 5 minutes.
+        Le webhook ne remplace pas la copie de nuit : un événement perdu est rattrapé par /tariffs?updatedSince.
+        NoCode réessaie 3 fois (1 min, 5 min, 30 min) si la réponse n'est pas 2xx.
+      security: []
+      parameters:
+        - in: header
+          name: X-Signature
+          required: true
+          description: "sha256= suivi du HMAC-SHA256 en hexadécimal"
+          schema: { type: string, example: "sha256=5d41402abc4b2a76b9719d911017c592ae0b8b2e0f6e6c2d7a1d0b1f4c3e2a10" }
+        - in: header
+          name: X-Timestamp
+          required: true
+          description: Horodatage Unix en secondes, au moment de l'envoi
+          schema: { type: integer, example: 1796731200 }
       requestBody:
+        required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/Tariff' }
       responses:
         '204': { description: Reçu }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 components:
   securitySchemes:
     apiKey:
@@ -211,8 +305,13 @@ components:
     articleId:
       in: query
       name: articleId
-      description: Identifiant d'article du référentiel NoCode
+      description: Identifiant de /articles (référentiel NoCode)
       schema: { type: string }
+    updatedSince:
+      in: query
+      name: updatedSince
+      description: Ne renvoie que les éléments créés ou modifiés après cet instant (copie incrémentale de nuit)
+      schema: { type: string, format: date-time, example: "2026-12-07T02:00:00Z" }
     page:
       in: query
       name: page
@@ -233,54 +332,121 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
-      description: Brasserie, article ou fournisseur inconnu
+      description: Brasserie, article, fournisseur ou tarif inconnu
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
     Error:
       type: object
+      description: Format unique des erreurs, pour les deux API
       required: [code, message]
       properties:
-        code: { type: string, example: PARAMETRE_INVALIDE }
-        message: { type: string }
-        details: { type: object }
+        code:
+          type: string
+          enum: [INVALID_PARAMETER, UNAUTHORIZED, NOT_FOUND, INTERNAL_ERROR]
+          example: INVALID_PARAMETER
+        message: { type: string, example: "updatedSince doit être une date ISO 8601" }
+        details: { type: object, example: { parameter: updatedSince } }
     Pagination:
       type: object
+      required: [page, limit, total]
       properties:
         page: { type: integer, example: 1 }
         limit: { type: integer, example: 50 }
-        total: { type: integer, example: 1 }
+        total: { type: integer, description: Nombre total d'éléments, example: 1 }
+    Brewery:
+      type: object
+      required: [id, name, city, size, active, updatedAt]
+      properties:
+        id: { type: string, example: brw-saint-clair }
+        name: { type: string, example: Brasserie Saint Clair }
+        city: { type: string, example: Lyon }
+        size:
+          type: string
+          enum: [micro, small, medium]
+          description: "micro < 1 000 hl par an, small 1 000 à 5 000 hl, medium > 5 000 hl"
+          example: small
+        active: { type: boolean, description: Faux si la brasserie a quitté la coopérative, example: true }
+        joinedAt: { type: string, format: date, example: "2026-11-02" }
+        updatedAt: { type: string, format: date-time, example: "2026-12-07T09:12:00Z" }
     Supplier:
       type: object
-      required: [id, name]
+      required: [id, name, deliveryLeadTimeDays, updatedAt]
       properties:
-        id: { type: string }
-        name: { type: string }
-        categories: { type: array, items: { type: string }, example: [malt, houblon] }
-        paymentTerms: { type: string, example: "30 jours fin de mois" }
+        id: { type: string, example: sup-a-vos-malts }
+        name: { type: string, example: À Vos Malts }
+        categories:
+          type: array
+          items: { $ref: '#/components/schemas/Category' }
+          example: [malt]
+        freeShippingThresholdExclTax:
+          type: [number, "null"]
+          description: Montant de commande HT à partir duquel la livraison est offerte, null si jamais offerte
+          example: 800
+        deliveryLeadTimeDays: { type: integer, description: Délai de livraison habituel en jours, example: 5 }
+        paymentTerms: { type: string, description: 60 jours au plus (article L441-10 du Code de commerce), example: "30 jours fin de mois" }
+        updatedAt: { type: string, format: date-time, example: "2026-12-07T09:12:00Z" }
+    Category:
+      type: string
+      enum: [malt, hops, yeast, bottles, cans, caps, labels, kegs, other]
+    Packaging:
+      type: object
+      required: [id, label, quantity]
+      properties:
+        id: { type: string, example: pkg-sac-25kg }
+        label: { type: string, example: Sac de 25 kg }
+        quantity: { type: number, description: Contenu dans l'unité de base de l'article, example: 25 }
+        barcode: { type: [string, "null"], description: "Code-barres ou QR imprimé sur le conditionnement, pour la réception scannée", example: "3760123450012" }
+    Article:
+      type: object
+      required: [id, label, category, baseUnit, packagings, supplierId, updatedAt]
+      properties:
+        id: { type: string, example: art-malt-pilsen }
+        label: { type: string, example: Malt Pilsen }
+        category: { $ref: '#/components/schemas/Category' }
+        baseUnit: { type: string, enum: [kg, L, unit], example: kg }
+        packagings:
+          type: array
+          items: { $ref: '#/components/schemas/Packaging' }
+          example:
+            - { id: pkg-sac-25kg, label: Sac de 25 kg, quantity: 25, barcode: "3760123450012" }
+            - { id: pkg-palette-40-sacs, label: Palette de 40 sacs, quantity: 1000, barcode: null }
+        supplierId: { type: string, example: sup-a-vos-malts }
+        updatedAt: { type: string, format: date-time, example: "2026-12-07T09:12:00Z" }
     Tariff:
       type: object
-      required: [id, supplierId, articleId, unitPriceExclTax, unit, effectiveDate]
+      required: [id, supplierId, articleId, packagingId, unitPriceExclTax, effectiveDate, updatedAt]
       properties:
-        id: { type: string }
-        supplierId: { type: string }
-        articleId: { type: string }
-        articleLabel: { type: string, example: "Malt Pilsen 25 kg" }
-        unitPriceExclTax: { type: number, example: 28.5 }
-        unit: { type: string, example: sac }
-        minimumOrder: { type: number, example: 40 }
+        id: { type: string, example: tar-0042 }
+        supplierId: { type: string, example: sup-a-vos-malts }
+        articleId: { type: string, example: art-malt-pilsen }
+        packagingId: { type: string, description: Conditionnement auquel s'applique le prix, example: pkg-sac-25kg }
+        unitPriceExclTax: { type: number, description: "Prix HT d'un conditionnement, sans palier", example: 28.5 }
+        minimumOrder:
+          type: [object, "null"]
+          description: Minimum de commande en quantité, null si aucun
+          required: [quantity, unit]
+          properties:
+            quantity: { type: number, example: 1 }
+            unit: { type: string, description: Libellé de l'unité commandée, example: palette }
         tiers:
           type: array
+          description: Paliers de prix, triés par quantité minimum croissante, quantités en nombre de conditionnements
           items:
             type: object
+            required: [minQuantity, unitPriceExclTax]
             properties:
-              fromQuantity: { type: number }
-              unitPriceExclTax: { type: number }
-        deliveryLeadTimeDays: { type: integer, example: 5 }
-        effectiveDate: { type: string, format: date }
-        endDate: { type: [string, "null"], format: date }
-        contractId: { type: string }
+              minQuantity: { type: number, example: 40 }
+              unitPriceExclTax: { type: number, example: 26.9 }
+          example:
+            - { minQuantity: 80, unitPriceExclTax: 26.9 }
+            - { minQuantity: 160, unitPriceExclTax: 25.4 }
+        deliveryLeadTimeDays: { type: [integer, "null"], description: "Délai propre à ce tarif, sinon celui du fournisseur", example: null }
+        effectiveDate: { type: string, format: date, example: "2027-01-01" }
+        endDate: { type: [string, "null"], format: date, example: "2027-12-31" }
+        contractId: { type: string, example: ctr-2026-007 }
+        updatedAt: { type: string, format: date-time, example: "2026-12-07T09:12:00Z" }
     StockLevel:
       type: object
       required: [breweryId, articleId, quantity, unit, updatedAt]

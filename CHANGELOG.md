@@ -1,5 +1,13 @@
 # Historique des versions du contrat
 
+## [0.4.0] · 2026-12-08 · brouillon
+- Référentiel NoCode complété (DC-0002) : nouvel endpoint /breweries (brasseries adhérentes) et /articles (unité de base, conditionnements avec code-barres, catégorie, fournisseur).
+- Fournisseurs : franco de port et délai de livraison.
+- Tarifs : prix par conditionnement (packagingId), paliers `minQuantity` + prix, minimum de commande en quantité avec son unité. Changements non compatibles assumés avant la 1.0.0 : `tiers[].fromQuantity` devient `minQuantity`, `minimumOrder` devient un objet, `unit` est remplacé par `packagingId`.
+- Paramètre `updatedSince` et champ `updatedAt` sur /breweries, /suppliers, /articles et /tariffs, pour la copie de nuit.
+- Webhook newTariff signé en HMAC-SHA256 (en-têtes X-Signature et X-Timestamp), reçu sur l'API Tech Lead, 3 nouvelles tentatives en cas d'échec.
+- Même format d'erreur partout (codes INVALID_PARAMETER, UNAUTHORIZED, NOT_FOUND, INTERNAL_ERROR), même pagination, réponses 400 sur les endpoints du référentiel.
+
 ## [0.3.0] · 2026-12-05 · brouillon
 - Endpoints Tech Lead complétés (DC-0001) : /stocks et /consumptions par brasserie ou consolidés pour le réseau (paramètre `scope`), filtres `breweryId` et `articleId`, pagination ; /deliveries/reliability avec filtre `supplierId`, taux de livraisons incomplètes et définitions du retard et de la conformité.
 - Réponses 400, 401 et 404 sur ces trois endpoints.
