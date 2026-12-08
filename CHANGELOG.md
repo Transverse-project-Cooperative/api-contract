@@ -1,5 +1,13 @@
 # Historique des versions du contrat
 
+## [0.5.0] · 2026-12-08 · brouillon
+- Rôles validés avec le référent (DC-0003) : Tech Lead choisit l'offre et crée les commandes, une par centrale ; NoCode les transmet à la centrale par n8n.
+- Nouveaux endpoints : `POST /orders` et `GET /orders/{orderId}` (API NoCode), `GET /forecasts` sur 24 mois au plus (API Tech Lead).
+- Nouveau webhook `deliveryUpdated` (Tech Lead → NoCode) : livrée, partielle, en retard. Même signature HMAC que `newTariff`, secret distinct.
+- Article sans `supplierId` : plusieurs centrales peuvent vendre le même article, chacune avec son tarif. Changement non compatible, avant la 1.0.0.
+- Webhooks en camelCase : `newTariff` reçu sur `/webhooks/newTariff`.
+- Code d'erreur `CONFLICT` (409) pour une commande renvoyée avec un contenu différent.
+
 ## [0.4.0] · 2026-12-08 · brouillon
 - Référentiel NoCode complété (DC-0002) : nouvel endpoint /breweries (brasseries adhérentes) et /articles (unité de base, conditionnements avec code-barres, catégorie, fournisseur).
 - Fournisseurs : franco de port et délai de livraison.

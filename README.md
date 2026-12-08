@@ -28,6 +28,7 @@ Il écoute sur http://127.0.0.1:4010. Chaque appel doit porter l'en-tête `X-API
 curl -H "X-API-Key: test" "http://127.0.0.1:4010/breweries"
 curl -H "X-API-Key: test" "http://127.0.0.1:4010/tariffs?updatedSince=2026-12-07T02:00:00Z"
 curl -H "X-API-Key: test" "http://127.0.0.1:4010/stocks?scope=brewery"
+curl -H "X-API-Key: test" "http://127.0.0.1:4010/forecasts?scope=network&horizonMonths=24"
 curl -H "X-API-Key: test" "http://127.0.0.1:4010/consumptions?from=2026-09-01&to=2026-11-30"
 curl -H "X-API-Key: test" "http://127.0.0.1:4010/deliveries/reliability"
 ```
