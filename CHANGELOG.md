@@ -1,5 +1,10 @@
 # Historique des versions du contrat
 
+## [0.6.0] · 2026-12-08 · brouillon
+- API du simulateur de centrales (DC-0004), dans un fichier à part : `simulateur.yaml`. n8n y transmet la commande reçue sur `POST /orders`, avec le même corps : `POST /suppliers/{supplierId}/orders` (accusé de réception, idempotent, 503 avec Retry-After si la centrale est indisponible), `GET /suppliers/{supplierId}/orders/{orderId}`, `GET /suppliers/{supplierId}/catalog`. Webhook `transportEvent` interne à Tech Lead, documenté pour information.
+- `GET /forecasts` : paramètre `granularity` (week ou month, month par défaut), ajout compatible.
+- Code d'erreur `SERVICE_UNAVAILABLE` (503), ajout compatible.
+
 ## [0.5.0] · 2026-12-08 · brouillon
 - Rôles validés avec le référent (DC-0003) : Tech Lead choisit l'offre et crée les commandes, une par centrale ; NoCode les transmet à la centrale par n8n.
 - Nouveaux endpoints : `POST /orders` et `GET /orders/{orderId}` (API NoCode), `GET /forecasts` sur 24 mois au plus (API Tech Lead).

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Contrat d'interface NoCode / Tech Lead · Bières des Régions Auvergne-Rhône-Alpes
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Brouillon. Version co-signée attendue au jalon J3.
     Flux : référentiel contractuel (NoCode → Tech Lead), commandes par centrale
@@ -13,7 +13,8 @@ info:
     - NoCode négocie avec les centrales et remplit le référentiel (fournisseurs, articles, tarifs).
     - Tech Lead choisit la meilleure offre dans le référentiel et crée les commandes,
       une par centrale. NoCode les transmet à la centrale par n8n (e-mail ou API).
-      Le simulateur Tech Lead joue les centrales.
+      Le simulateur Tech Lead joue les centrales : son API est décrite dans simulateur.yaml
+      (n8n lui transmet la commande telle quelle).
     - Une brasserie adhérente partage ses stocks et consommations : c'est une condition
       de l'adhésion signée avec la coopérative.
 
@@ -287,8 +288,12 @@ paths:
       summary: Prévisions de consommation par article, par brasserie ou pour le réseau
       description: |
         Produit par Tech Lead (BigQuery), lu par NoCode pour préparer les négociations.
-        Une ligne par mois, sur un horizon de 24 mois au plus.
+        Une ligne par semaine ou par mois (granularity), sur un horizon de 24 mois au plus.
+        La semaine sert aux négociations du type « 100 tonnes par semaine ».
       parameters:
+        - in: query
+          name: granularity
+          schema: { type: string, enum: [week, month], default: month }
         - $ref: '#/components/parameters/scope'
         - $ref: '#/components/parameters/breweryId'
         - $ref: '#/components/parameters/articleId'
@@ -475,7 +480,7 @@ components:
       properties:
         code:
           type: string
-          enum: [INVALID_PARAMETER, UNAUTHORIZED, NOT_FOUND, CONFLICT, INTERNAL_ERROR]
+          enum: [INVALID_PARAMETER, UNAUTHORIZED, NOT_FOUND, CONFLICT, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
           example: INVALID_PARAMETER
         message: { type: string, example: "updatedSince doit être une date ISO 8601" }
         details: { type: object, example: { parameter: updatedSince } }
@@ -631,7 +636,7 @@ components:
       properties:
         breweryId: { type: [string, "null"], description: "null si scope=network", example: null }
         articleId: { type: string, example: art-malt-pilsen }
-        period: { type: string, description: Mois prévu, example: "2027-03" }
+        period: { type: string, description: "Semaine ISO (2027-W10) ou mois (2027-03) selon granularity", example: "2027-03" }
         quantity: { type: number, description: Consommation prévue dans l'unité de base, example: 4200 }
         unit: { type: string, example: kg }
         lowerBound: { type: [number, "null"], example: 3800 }
