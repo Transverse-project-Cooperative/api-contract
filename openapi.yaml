@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Contrat d'interface NoCode / Tech Lead · Bières des Régions Auvergne-Rhône-Alpes
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Brouillon. Version co-signée attendue au jalon J3.
     Flux : référentiel contractuel (NoCode → Tech Lead), commandes par centrale
@@ -245,8 +245,15 @@ paths:
         des tarifs du référentiel. NoCode l'enregistre puis la transmet à la centrale par n8n.
         Idempotent sur id : renvoyer la même commande répond 200 sans la retransmettre ;
         le même id avec un contenu différent répond 409.
-        NoCode refuse (400) un tarif inconnu, terminé ou d'un autre fournisseur, et une
-        quantité sous le minimum de commande du tarif.
+        Le minimum de commande et les frais de port s'appliquent à la commande entière,
+        jamais à un article : montant des lignes = somme de quantity × unitPriceExclTax.
+        NoCode refuse (400) :
+        - un tarif inconnu, terminé ou d'un autre fournisseur (INVALID_PARAMETER) ;
+        - un prix de ligne différent du tarif et de son palier (INVALID_PARAMETER) ;
+        - un montant des lignes sous le minimumOrderExclTax de la centrale (ORDER_BELOW_MINIMUM) ;
+        - des frais de port différents de ceux du référentiel : shippingFeeExclTax du fournisseur
+          si le montant des lignes est sous freeShippingThresholdExclTax, 0 sinon (INVALID_PARAMETER).
+        Tech Lead fait le même contrôle avant l'envoi : une commande sous le minimum n'est jamais envoyée.
       requestBody:
         required: true
         content:
@@ -514,7 +521,7 @@ components:
       properties:
         code:
           type: string
-          enum: [INVALID_PARAMETER, UNAUTHORIZED, NOT_FOUND, CONFLICT, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
+          enum: [INVALID_PARAMETER, ORDER_BELOW_MINIMUM, UNAUTHORIZED, NOT_FOUND, CONFLICT, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
           example: INVALID_PARAMETER
         message: { type: string, example: "updatedSince doit être une date ISO 8601" }
         details: { type: object, example: { parameter: updatedSince } }
@@ -552,8 +559,23 @@ components:
           example: [malt]
         freeShippingThresholdExclTax:
           type: [number, "null"]
-          description: Montant de commande HT à partir duquel la livraison est offerte, null si jamais offerte
+          description: Montant de commande HT (somme des lignes) à partir duquel la livraison est offerte, null si jamais offerte
           example: 800
+        shippingFeeExclTax:
+          type: [number, "null"]
+          minimum: 0
+          description: |
+            Frais de port HT facturés une fois par commande quand le montant des lignes est sous
+            freeShippingThresholdExclTax. null si la centrale ne facture pas de frais de port.
+          example: 45
+        minimumOrderExclTax:
+          type: [number, "null"]
+          minimum: 0
+          description: |
+            Minimum de commande HT de la centrale, comparé au montant de la commande entière
+            (somme des lignes, hors frais de port), jamais article par article. null si aucun.
+            Un minimum négocié en palettes ou en colis est converti en montant à la saisie.
+          example: 300
         deliveryLeadTimeDays: { type: integer, description: Délai de livraison habituel en jours, example: 5 }
         paymentTerms: { type: string, description: 60 jours au plus (article L441-10 du Code de commerce), example: "30 jours fin de mois" }
         updatedAt: { type: string, format: date-time, example: "2026-12-07T09:12:00Z" }
@@ -595,13 +617,6 @@ components:
         articleId: { type: string, example: art-malt-pilsen }
         packagingId: { type: string, description: Conditionnement auquel s'applique le prix, example: pkg-sac-25kg }
         unitPriceExclTax: { type: number, description: "Prix HT d'un conditionnement, sans palier", example: 28.5 }
-        minimumOrder:
-          type: [object, "null"]
-          description: Minimum de commande en quantité, null si aucun
-          required: [quantity, unit]
-          properties:
-            quantity: { type: number, example: 1 }
-            unit: { type: string, description: Libellé de l'unité commandée, example: palette }
         tiers:
           type: array
           description: Paliers de prix, triés par quantité minimum croissante, quantités en nombre de conditionnements
@@ -630,7 +645,7 @@ components:
         unitPriceExclTax: { type: number, description: "Prix appliqué (palier compris), vérifié par NoCode", example: 26.9 }
     OrderRequest:
       type: object
-      required: [id, supplierId, deliveryTo, lines]
+      required: [id, supplierId, deliveryTo, lines, shippingFeeExclTax]
       properties:
         id: { type: string, description: "Identifiant Tech Lead, sert aussi de clé d'idempotence", example: ord-2026-0142 }
         supplierId: { type: string, description: Une seule centrale par commande, example: sup-a-vos-malts }
@@ -650,6 +665,11 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/OrderLine' }
+        shippingFeeExclTax:
+          type: number
+          minimum: 0
+          description: "Frais de port de la commande, calculés par Tech Lead à partir du fournisseur, vérifiés par NoCode. 0 si le franco est atteint ou si la centrale ne facture pas de port"
+          example: 0
     Order:
       allOf:
         - $ref: '#/components/schemas/OrderRequest'
@@ -661,7 +681,7 @@ components:
               enum: [received, sent_to_supplier, failed]
               description: "received = enregistrée, sent_to_supplier = transmise à la centrale, failed = transmission impossible après relances"
               example: sent_to_supplier
-            totalExclTax: { type: number, example: 2152 }
+            totalExclTax: { type: number, description: "Montant des lignes plus frais de port", example: 2152 }
             receivedAt: { type: string, format: date-time, example: "2026-12-08T15:02:00Z" }
             sentAt: { type: [string, "null"], format: date-time, example: "2026-12-08T15:02:20Z" }
     Forecast:

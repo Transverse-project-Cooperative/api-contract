@@ -1,5 +1,12 @@
 # Historique des versions du contrat
 
+## [0.8.0] · 2026-12-09 · brouillon
+- Minimum de commande et frais de port appliqués à la commande, et non plus à l'article (DC-0006, revue des ADR du 09/12). Nouveaux champs fournisseur `minimumOrderExclTax` et `shippingFeeExclTax` ; `freeShippingThresholdExclTax` porte sur le montant des lignes.
+- `Tariff.minimumOrder` supprimé. Changement non compatible, avant la 1.0.0.
+- `OrderRequest.shippingFeeExclTax` obligatoire, vérifié par NoCode ; `Order.totalExclTax` = lignes + frais de port.
+- `POST /orders` : refus d'une commande sous le minimum de la centrale (nouveau code d'erreur `ORDER_BELOW_MINIMUM`), d'un prix de ligne ou de frais de port différents du référentiel.
+- `simulateur.yaml` passe en 0.8.0 sans autre changement.
+
 ## [0.7.0] · 2026-12-09 · brouillon
 - Le simulateur de centrales est développé par NoCode (DC-0005, arbitrage des encadrants du 09/12). `simulateur.yaml` est maintenu par NoCode et donné pour information ; seul `openapi.yaml` engage les deux équipes.
 - Nouveau webhook `transportEvent` dans `openapi.yaml` (simulateur NoCode → API Tech Lead) : confirmée, rupture, expédiée, retard, annulée. Signature HMAC comme `newTariff`, secret propre, idempotent sur `eventId`.

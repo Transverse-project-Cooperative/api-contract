@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: API du simulateur de centrales d'achat · Bières des Régions Auvergne-Rhône-Alpes
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Maintenu par NoCode :
     le simulateur est développé et hébergé par NoCode. Ce fichier est donné pour information,
