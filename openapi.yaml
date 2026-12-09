@@ -1,20 +1,23 @@
 openapi: 3.1.0
 info:
   title: Contrat d'interface NoCode / Tech Lead · Bières des Régions Auvergne-Rhône-Alpes
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Brouillon. Version co-signée attendue au jalon J3.
     Flux : référentiel contractuel (NoCode → Tech Lead), commandes par centrale
     (Tech Lead → NoCode, transmises par NoCode à la centrale), stocks, consommations,
-    prévisions et livraisons (Tech Lead → NoCode), webhooks newTariff (NoCode → Tech Lead)
-    et deliveryUpdated (Tech Lead → NoCode).
+    prévisions et livraisons (Tech Lead → NoCode), webhooks newTariff (NoCode → Tech Lead),
+    deliveryUpdated (Tech Lead → NoCode) et transportEvent (simulateur NoCode → Tech Lead).
 
     Rôles (validés avec le référent le 08/12) :
     - NoCode négocie avec les centrales et remplit le référentiel (fournisseurs, articles, tarifs).
     - Tech Lead choisit la meilleure offre dans le référentiel et crée les commandes,
       une par centrale. NoCode les transmet à la centrale par n8n (e-mail ou API).
-      Le simulateur Tech Lead joue les centrales : son API est décrite dans simulateur.yaml
-      (n8n lui transmet la commande telle quelle).
+      Le simulateur qui joue les centrales est développé par NoCode. Son API, appelée par n8n, est décrite pour information
+      dans simulateur.yaml, maintenu par NoCode. Ce contrat ne fixe que ce que le simulateur
+      envoie à Tech Lead : le webhook transportEvent, avec le contenu des colis et leurs QR codes.
+    - Tech Lead suit la livraison (événements de transport, réception scannée en brasserie)
+      et prévient NoCode avec deliveryUpdated.
     - Une brasserie adhérente partage ses stocks et consommations : c'est une condition
       de l'adhésion signée avec la coopérative.
 
@@ -415,6 +418,37 @@ webhooks:
         '204': { description: Reçu }
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  transportEvent:
+    post:
+      operationId: receiveTransportEvent
+      summary: Émis par le simulateur de centrales (NoCode) à chaque étape d'une commande
+      description: |
+        Reçu sur l'API Tech Lead : POST {API Tech Lead}/webhooks/transportEvent.
+        Même signature que newTariff (X-Signature, X-Timestamp, HMAC-SHA256), avec un secret
+        propre à ce webhook, choisi par Tech Lead et transmis en privé à NoCode.
+        Tech Lead refuse (401) une signature fausse ou un horodatage de plus de 5 minutes.
+        Idempotent sur eventId : un événement reçu deux fois n'est compté qu'une fois.
+        Le simulateur réessaie 3 fois (1 min, 5 min, 30 min) si la réponse n'est pas 2xx.
+        Tech Lead en déduit le statut de la commande, puis deliveryUpdated vers NoCode.
+      security: []
+      parameters:
+        - in: header
+          name: X-Signature
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Timestamp
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransportEvent' }
+      responses:
+        '204': { description: Reçu }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 components:
   securitySchemes:
     apiKey:
@@ -702,3 +736,57 @@ components:
         averageDelayDays: { type: number, description: Retard moyen des livraisons en retard, example: 1.5 }
         conformityRate: { type: number, minimum: 0, maximum: 1, description: Part des livraisons conformes, example: 0.95 }
         partialDeliveryRate: { type: number, minimum: 0, maximum: 1, description: Part des livraisons incomplètes, example: 0.06 }
+    SupplierOrderLine:
+      type: object
+      required: [articleId, packagingId, orderedQuantity, confirmedQuantity]
+      properties:
+        articleId: { type: string, example: art-malt-pilsen }
+        packagingId: { type: string, example: pkg-sac-25kg }
+        orderedQuantity: { type: number, description: Nombre de conditionnements commandés, example: 80 }
+        confirmedQuantity: { type: number, description: "Inférieure si rupture", example: 72 }
+        shippedQuantity: { type: [number, "null"], example: 72 }
+    Parcel:
+      type: object
+      description: Un colis expédié, avec le QR code collé dessus. Un colis contient un seul article.
+      required: [parcelId, qrCode, articleId, packagingId, quantity, lotNumber]
+      properties:
+        parcelId: { type: string, example: pcl-0311-01 }
+        qrCode:
+          type: string
+          description: |
+            Contenu du QR code, lisible sans réseau par les apps de réception :
+            BDR|{orderId}|{parcelId}|{articleId}|{packagingId}|{quantity}|{lotNumber}.
+            Les champs reprennent ceux du colis ; le séparateur | est interdit dans les valeurs.
+          pattern: '^BDR\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[0-9]+(\.[0-9]+)?\|[^|]+$'
+          example: "BDR|ord-2026-0142|pcl-0311-01|art-malt-pilsen|pkg-sac-25kg|36|LOT-2027-0105"
+        articleId: { type: string, example: art-malt-pilsen }
+        packagingId: { type: string, example: pkg-sac-25kg }
+        quantity: { type: number, description: Nombre de conditionnements dans le colis, example: 36 }
+        lotNumber: { type: string, description: "Numéro de lot du fabricant (la coopérative n'a pas de code-barres, seulement des lots)", example: LOT-2027-0105 }
+        bestBefore: { type: [string, "null"], format: date, description: Date de durabilité minimale si elle existe, example: "2027-09-30" }
+    TransportEvent:
+      type: object
+      required: [eventId, orderId, supplierId, type, occurredAt]
+      properties:
+        eventId: { type: string, description: "Unique, sert à ignorer un événement reçu deux fois", example: evt-2027-0098 }
+        orderId: { type: string, description: Identifiant de la commande Tech Lead (POST /orders), example: ord-2026-0142 }
+        supplierId: { type: string, example: sup-a-vos-malts }
+        type:
+          type: string
+          enum: [confirmed, out_of_stock, shipped, delayed, cancelled]
+          description: |
+            confirmed = commande confirmée avec sa date de livraison ;
+            out_of_stock = rupture sur une ou plusieurs lignes (quantités confirmées réduites) ;
+            shipped = colis expédiés, avec leur contenu et leurs QR codes ;
+            delayed = nouvelle date de livraison ;
+            cancelled = commande annulée par la centrale.
+          example: shipped
+        expectedDeliveryDate: { type: [string, "null"], format: date, example: "2027-01-12" }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/SupplierOrderLine' }
+        parcels:
+          type: array
+          description: Obligatoire pour shipped, absent sinon
+          items: { $ref: '#/components/schemas/Parcel' }
+        occurredAt: { type: string, format: date-time, example: "2027-01-10T08:00:00Z" }

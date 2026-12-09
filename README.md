@@ -5,7 +5,7 @@ Contrat d'API au format **OpenAPI 3**, livrable commun du projet transverse, co-
 | Élément | Où |
 |---|---|
 | Contrat | [`openapi.yaml`](openapi.yaml) |
-| API du simulateur de centrales (Tech Lead) | [`simulateur.yaml`](simulateur.yaml) |
+| API du simulateur de centrales (maintenue par NoCode, pour information) | [`simulateur.yaml`](simulateur.yaml) |
 | Historique des versions | [`CHANGELOG.md`](CHANGELOG.md) |
 | Demandes de changement | [`change-requests/`](change-requests/) |
 | Signatures | [`SIGNATURES.md`](SIGNATURES.md) |
@@ -34,7 +34,7 @@ curl -H "X-API-Key: test" "http://127.0.0.1:4010/consumptions?from=2026-09-01&to
 curl -H "X-API-Key: test" "http://127.0.0.1:4010/deliveries/reliability"
 ```
 
-Mock du simulateur de centrales, dans un second terminal (port 4011) :
+Mock du simulateur de centrales (utile à NoCode pour tester son workflow n8n), dans un second terminal (port 4011) :
 
 ```bash
 npx @stoplight/prism-cli mock simulateur.yaml -p 4011
