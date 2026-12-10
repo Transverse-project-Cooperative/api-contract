@@ -1,5 +1,18 @@
 # Historique des versions du contrat
 
+## [0.8.0] · 2026-12-09 · brouillon
+- Minimum de commande et frais de port appliqués à la commande, et non plus à l'article (DC-0006, revue des ADR du 09/12). Nouveaux champs fournisseur `minimumOrderExclTax` et `shippingFeeExclTax` ; `freeShippingThresholdExclTax` porte sur le montant des lignes.
+- `Tariff.minimumOrder` supprimé. Changement non compatible, avant la 1.0.0.
+- `OrderRequest.shippingFeeExclTax` obligatoire, vérifié par NoCode ; `Order.totalExclTax` = lignes + frais de port.
+- `POST /orders` : refus d'une commande sous le minimum de la centrale (nouveau code d'erreur `ORDER_BELOW_MINIMUM`), d'un prix de ligne ou de frais de port différents du référentiel.
+- `simulateur.yaml` passe en 0.8.0 sans autre changement.
+
+## [0.7.0] · 2026-12-09 · brouillon
+- Le simulateur de centrales est développé par NoCode (DC-0005, arbitrage des encadrants du 09/12). `simulateur.yaml` est maintenu par NoCode et donné pour information ; seul `openapi.yaml` engage les deux équipes.
+- Nouveau webhook `transportEvent` dans `openapi.yaml` (simulateur NoCode → API Tech Lead) : confirmée, rupture, expédiée, retard, annulée. Signature HMAC comme `newTariff`, secret propre, idempotent sur `eventId`.
+- Nouveaux schémas `TransportEvent`, `SupplierOrderLine` et `Parcel` : chaque colis expédié porte son article, son conditionnement, sa quantité, son lot et le contenu de son QR code (`BDR|commande|colis|article|conditionnement|quantité|lot`), lisible sans réseau à la réception.
+- `simulateur.yaml` : le webhook renvoie à celui d'`openapi.yaml`, la clé du simulateur est créée et gardée par NoCode.
+
 ## [0.6.0] · 2026-12-08 · brouillon
 - API du simulateur de centrales (DC-0004), dans un fichier à part : `simulateur.yaml`. n8n y transmet la commande reçue sur `POST /orders`, avec le même corps : `POST /suppliers/{supplierId}/orders` (accusé de réception, idempotent, 503 avec Retry-After si la centrale est indisponible), `GET /suppliers/{supplierId}/orders/{orderId}`, `GET /suppliers/{supplierId}/catalog`. Webhook `transportEvent` interne à Tech Lead, documenté pour information.
 - `GET /forecasts` : paramètre `granularity` (week ou month, month par défaut), ajout compatible.
